@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KaraSnap 设置</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-32.png" alt="KaraSnap" class="brand-icon">
+        <div>
+          <h1>KaraSnap</h1>
+          <p class="subtitle">X 推文高清截图 → Karakeep</p>
+        </div>
+      </div>
+      <span class="version">v1.0.0</span>
+    </header>
+
+    <form id="settingsForm" class="form">
+      <div class="field">
+        <label for="serverUrl">Karakeep 服务器地址</label>
+        <input
+          id="serverUrl"
+          type="url"
+          placeholder="http://100.x.x.x:3000 或 https://mac.ts.net"
+          autocomplete="off"
+          required
+        >
+        <span class="hint">支持 Tailscale 内网 IP、MagicDNS 或公网域名</span>
+      </div>
+
+      <div class="field">
+        <label for="apiKey">API Key</label>
+        <div class="password-row">
+          <input
+            id="apiKey"
+            type="password"
+            placeholder="ak1_..."
+            autocomplete="off"
+            required
+          >
+          <button type="button" id="toggleKeyBtn" class="icon-btn" title="显示/隐藏 API Key">👁</button>
+        </div>
+        <span class="hint">在 Karakeep 的 Settings → API Keys 中生成</span>
+      </div>
+
+      <div class="actions-row">
+        <button type="button" id="testBtn" class="btn btn-secondary">测试连接并拉取分类</button>
+      </div>
+
+      <div id="statusBox" class="status hidden" role="status"></div>
+
+      <hr class="divider">
+
+      <div class="field">
+        <label for="defaultListId">默认归属分类（可选）</label>
+        <select id="defaultListId">
+          <option value="">不指定（仅保存到收件箱）</option>
+        </select>
+        <span class="hint">点击「测试连接并拉取分类」可同步远程 Karakeep 的所有列表</span>
+      </div>
+
+      <div class="field">
+        <label for="defaultTags">默认标签（英文逗号分隔）</label>
+        <input
+          id="defaultTags"
+          type="text"
+          placeholder="例如：X, 推文"
+          autocomplete="off"
+        >
+      </div>
+
+      <div class="toggles">
+        <label class="toggle">
+          <input id="cropActionBar" type="checkbox">
+          <span>裁掉推文底部互动栏（仅保留干净内容）</span>
+        </label>
+
+        <label class="toggle">
+          <input id="showListToast" type="checkbox">
+          <span>保存后弹出快速分类浮窗（可搜索多级列表）</span>
+        </label>
+
+        <label class="toggle">
+          <input id="autoAuthorTag" type="checkbox">
+          <span>自动添加作者 @handle 为标签</span>
+        </label>
+
+        <label class="toggle">
+          <input id="downloadLocalCopy" type="checkbox">
+          <span>保存时同时下载一份 PNG 到本机</span>
+        </label>
+      </div>
+
+      <button type="submit" id="saveBtn" class="btn btn-primary">保存设置</button>
+    </form>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
