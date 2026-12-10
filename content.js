@@ -9,11 +9,18 @@
 
   let scanScheduled = false;
   let activeToastCleanup = null;
+  let savedTweetsCache = {};
 
   const ICON_CAMERA_SNAP = `
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M4 7a2 2 0 0 1 2-2h2.2l1.2-1.6A1.5 1.5 0 0 1 10.6 3h2.8a1.5 1.5 0 0 1 1.2.6L15.8 5H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"/>
       <circle cx="12" cy="12" r="3.2"/>
+    </svg>
+  `;
+
+  const ICON_CAMERA_FILLED = `
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+      <path fill-rule="evenodd" clip-rule="evenodd" d="M10.4 3h3.2c.6 0 1.15.3 1.48.8L15.88 5H18a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h2.12l.8-1.2c.33-.5.88-.8 1.48-.8zM12 8.75a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5zm0 2a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5z"/>
     </svg>
   `;
 
@@ -76,6 +83,13 @@
       }
       .karasnap-trigger-btn[data-state="done"] {
         color: rgb(0, 186, 124);
+      }
+      .karasnap-trigger-btn[data-state="saved"] {
+        color: rgb(29, 155, 240);
+      }
+      .karasnap-trigger-btn[data-state="saved"]:hover {
+        background-color: rgba(29, 155, 240, 0.14);
+        color: rgb(29, 155, 240);
       }
       .karasnap-trigger-btn[data-state="error"] {
         color: rgb(244, 33, 46);
@@ -157,6 +171,77 @@
 
     return href;
   }
+
+  function getTweetStatusId(article) {
+    const timeLinks = article.querySelectorAll('a[href*="/status/"]');
+    for (const link of timeLinks) {
+      if (link.querySelector('time')) {
+        const match = (link.getAttribute('href') || '').match(/\/status\/(\d+)/);
+        if (match) return match[1];
+      }
+    }
+    const pathMatch = window.location.pathname.match(/\/status\/(\d+)/);
+    if (pathMatch) {
+      const firstArticle = document.querySelector('article[data-testid="tweet"]');
+      if (firstArticle === article) {
+        return pathMatch[1];
+      }
+    }
+    return '';
+  }
+
+  function applyButtonVisualState(btn, state, customTitle = '') {
+    btn.dataset.state = state;
+    if (state === 'saved') {
+      btn.innerHTML = ICON_CAMERA_FILLED;
+      btn.title = customTitle || 'KaraSnap: 已存到 Karakeep（点击管理分类或重截）';
+    } else if (state === 'busy') {
+      btn.innerHTML = ICON_SPINNER;
+      btn.title = customTitle || 'KaraSnap: 正在截图并上传到 Karakeep...';
+    } else if (state === 'done') {
+      btn.innerHTML = ICON_CHECK;
+      btn.title = customTitle || 'KaraSnap: 已保存到 Karakeep';
+    } else if (state === 'error') {
+      btn.innerHTML = ICON_ERROR;
+      btn.title = customTitle || 'KaraSnap: 保存失败';
+    } else {
+      btn.innerHTML = ICON_CAMERA_SNAP;
+      btn.title = customTitle || 'KaraSnap: 截图存到 Karakeep';
+    }
+  }
+
+  function syncVisibleButtonStates() {
+    const buttons = document.querySelectorAll('.karasnap-trigger-btn');
+    for (const btn of buttons) {
+      const state = btn.dataset.state;
+      if (state === 'busy' || state === 'done') continue;
+      const statusId = btn.dataset.statusId;
+      if (statusId && savedTweetsCache[statusId]) {
+        if (state !== 'saved') {
+          applyButtonVisualState(btn, 'saved');
+        }
+      } else if (state === 'saved') {
+        applyButtonVisualState(btn, 'idle');
+      }
+    }
+  }
+
+  async function initSavedTweetsCache() {
+    try {
+      const { savedTweets = {} } = await chrome.storage.local.get('savedTweets');
+      savedTweetsCache = savedTweets && typeof savedTweets === 'object' ? savedTweets : {};
+      syncVisibleButtonStates();
+    } catch (err) {
+      console.warn('[KaraSnap] Failed to read savedTweets cache:', err);
+    }
+  }
+
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes.savedTweets) return;
+    const next = changes.savedTweets.newValue;
+    savedTweetsCache = next && typeof next === 'object' ? next : {};
+    syncVisibleButtonStates();
+  });
 
   function extractTweetMetadata(article) {
     // 1. Canonical tweet URL (anchor wrapping <time>)
@@ -240,10 +325,12 @@
     }
 
     const statusIdMatch = tweetUrl.match(/\/status\/(\d+)/);
+    const statusId = statusIdMatch ? statusIdMatch[1] : getTweetStatusId(article);
     const cleanHandle = (authorHandle || 'tweet').replace(/[^a-zA-Z0-9_-]/g, '');
-    const fileName = `karasnap-${cleanHandle}-${statusIdMatch ? statusIdMatch[1] : Date.now()}.png`;
+    const fileName = `karasnap-${cleanHandle}-${statusId || Date.now()}.png`;
 
     return {
+      statusId,
       authorName,
       authorHandle,
       tweetUrl,
@@ -576,10 +663,10 @@
     activeToastCleanup = () => clearTimeout(timer);
   }
 
-  function showSavedListToast(result) {
+  function showSavedListToast(result, context = {}) {
     removeExistingToast();
 
-    const { bookmarkId, bookmarkUrl, lists = [], assignedListIds = [] } = result;
+    const { statusId = '', bookmarkId, bookmarkUrl, lists = [], assignedListIds = [] } = result;
     const selectedSet = new Set(assignedListIds);
 
     const host = document.createElement('div');
@@ -592,7 +679,7 @@
       <style>
         * { box-sizing: border-box; }
         .card {
-          width: 320px;
+          width: 344px;
           background: #16181f;
           color: #eef1f7;
           border: 1px solid #2b3142;
@@ -611,31 +698,35 @@
           display: flex;
           align-items: center;
           justify-content: space-between;
+          gap: 8px;
           padding: 11px 12px;
           border-bottom: 1px solid #242938;
         }
         .status {
           display: flex;
           align-items: center;
-          gap: 7px;
+          gap: 6px;
           font-weight: 600;
           color: #4ade80;
+          white-space: nowrap;
         }
         .header-actions {
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 5px;
+          flex-shrink: 0;
         }
         .pill-btn {
           display: inline-flex;
           align-items: center;
           gap: 4px;
-          padding: 4px 8px;
+          padding: 4px 7px;
           border-radius: 7px;
           border: 1px solid #2e3547;
           background: #1e222e;
           color: #e5e7eb;
           font-size: 12px;
+          white-space: nowrap;
           text-decoration: none;
           cursor: pointer;
         }
@@ -770,6 +861,7 @@
           </div>
           <div class="header-actions">
             <a class="pill-btn open-link" target="_blank" rel="noopener noreferrer">打开</a>
+            <button class="pill-btn resnap-btn" type="button" title="重新截图并保存一份">重截</button>
             <button class="pill-btn danger delete-btn" type="button" title="撤销删除">撤销</button>
             <button class="close-btn" type="button" aria-label="关闭">×</button>
           </div>
@@ -784,6 +876,7 @@
     const cardEl = container.querySelector('.card');
     const statusTextEl = container.querySelector('.status-text');
     const openLinkEl = container.querySelector('.open-link');
+    const resnapBtnEl = container.querySelector('.resnap-btn');
     const deleteBtnEl = container.querySelector('.delete-btn');
     const closeBtnEl = container.querySelector('.close-btn');
     const searchWrapEl = container.querySelector('.search-wrap');
@@ -791,6 +884,14 @@
     const listBodyEl = container.querySelector('.list-body');
 
     openLinkEl.href = bookmarkUrl;
+    if (!context.onResnap) {
+      resnapBtnEl.style.display = 'none';
+    } else {
+      resnapBtnEl.addEventListener('click', () => {
+        removeExistingToast();
+        context.onResnap();
+      });
+    }
 
     let dismissTimer = null;
     let isHovered = false;
@@ -826,9 +927,15 @@
       deleteBtnEl.textContent = '删除中...';
       const res = await chrome.runtime.sendMessage({
         type: 'DELETE_BOOKMARK',
-        payload: { bookmarkId }
+        payload: { bookmarkId, statusId }
       });
       if (res?.ok) {
+        if (statusId && savedTweetsCache[statusId]) {
+          delete savedTweetsCache[statusId];
+        }
+        if (context.btn && context.btn.isConnected) {
+          applyButtonVisualState(context.btn, 'idle');
+        }
         statusTextEl.textContent = '已撤销删除';
         searchWrapEl.style.display = 'none';
         listBodyEl.style.display = 'none';
@@ -913,6 +1020,7 @@
           const res = await chrome.runtime.sendMessage({
             type: 'TOGGLE_BOOKMARK_LIST',
             payload: {
+              statusId,
               bookmarkId,
               listId: list.id,
               add: willAdd
@@ -927,6 +1035,9 @@
             } else {
               selectedSet.delete(list.id);
               btn.classList.remove('selected');
+            }
+            if (statusId && savedTweetsCache[statusId]) {
+              savedTweetsCache[statusId].assignedListIds = [...selectedSet];
             }
           } else {
             statusTextEl.textContent = res?.error || '分类更新失败';
@@ -951,12 +1062,10 @@
     };
   }
 
-  async function handleSnapClick(article, actionBar, btnWrap, btn) {
+  async function captureAndSaveTweet(article, actionBar, btnWrap, btn) {
     if (btn.dataset.state === 'busy') return;
 
-    btn.dataset.state = 'busy';
-    btn.innerHTML = ICON_SPINNER;
-    btn.title = 'KaraSnap: 正在截图并上传到 Karakeep...';
+    applyButtonVisualState(btn, 'busy');
 
     try {
       const settingsRes = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
@@ -968,6 +1077,10 @@
 
       const cropActionBar = settings.cropActionBar !== false;
       const metadata = extractTweetMetadata(article);
+      if (metadata.statusId) {
+        btn.dataset.statusId = metadata.statusId;
+      }
+
       const imageDataUrl = await captureCleanTweetPng(article, actionBar, btnWrap, cropActionBar);
 
       if (settings.downloadLocalCopy) {
@@ -977,6 +1090,7 @@
       const saveRes = await chrome.runtime.sendMessage({
         type: 'SAVE_TWEET_SCREENSHOT',
         payload: {
+          statusId: metadata.statusId,
           imageDataUrl,
           fileName: metadata.fileName,
           title: metadata.title,
@@ -990,36 +1104,67 @@
         throw new Error(saveRes?.error || '上传到 Karakeep 失败');
       }
 
-      btn.dataset.state = 'done';
-      btn.innerHTML = ICON_CHECK;
-      btn.title = 'KaraSnap: 已保存到 Karakeep';
+      if (metadata.statusId) {
+        savedTweetsCache[metadata.statusId] = {
+          bookmarkId: saveRes.result.bookmarkId,
+          bookmarkUrl: saveRes.result.bookmarkUrl,
+          assignedListIds: saveRes.result.assignedListIds || [],
+          savedAt: Date.now()
+        };
+      }
+
+      applyButtonVisualState(btn, 'done');
 
       if (saveRes.result?.settings?.showListToast !== false) {
-        showSavedListToast(saveRes.result);
+        showSavedListToast(saveRes.result, {
+          btn,
+          onResnap: () => captureAndSaveTweet(article, actionBar, btnWrap, btn)
+        });
       }
 
       setTimeout(() => {
-        if (btn.isConnected) {
-          btn.dataset.state = 'idle';
-          btn.innerHTML = ICON_CAMERA_SNAP;
-          btn.title = 'KaraSnap: 截图存到 Karakeep';
-        }
-      }, 3500);
+        if (!btn.isConnected) return;
+        const stillSaved = metadata.statusId ? Boolean(savedTweetsCache[metadata.statusId]) : true;
+        applyButtonVisualState(btn, stillSaved ? 'saved' : 'idle');
+      }, 1100);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      btn.dataset.state = 'error';
-      btn.innerHTML = ICON_ERROR;
-      btn.title = `KaraSnap 错误: ${msg}`;
+      applyButtonVisualState(btn, 'error', `KaraSnap 错误: ${msg}`);
       showErrorToast(msg);
 
       setTimeout(() => {
-        if (btn.isConnected) {
-          btn.dataset.state = 'idle';
-          btn.innerHTML = ICON_CAMERA_SNAP;
-          btn.title = 'KaraSnap: 截图存到 Karakeep';
-        }
-      }, 4000);
+        if (!btn.isConnected) return;
+        const statusId = btn.dataset.statusId;
+        const isSaved = statusId && Boolean(savedTweetsCache[statusId]);
+        applyButtonVisualState(btn, isSaved ? 'saved' : 'idle');
+      }, 3500);
     }
+  }
+
+  async function handleSnapClick(article, actionBar, btnWrap, btn) {
+    if (btn.dataset.state === 'busy') return;
+
+    const statusId = btn.dataset.statusId || getTweetStatusId(article);
+    if (statusId) {
+      btn.dataset.statusId = statusId;
+    }
+
+    // Already saved: reopen classification toast instead of creating a duplicate
+    if (btn.dataset.state === 'saved' && statusId && savedTweetsCache[statusId]) {
+      const res = await chrome.runtime.sendMessage({
+        type: 'OPEN_SAVED_TWEET',
+        payload: { statusId }
+      });
+      if (res?.ok && res.result) {
+        showSavedListToast(res.result, {
+          btn,
+          onResnap: () => captureAndSaveTweet(article, actionBar, btnWrap, btn)
+        });
+        return;
+      }
+    }
+
+    await captureAndSaveTweet(article, actionBar, btnWrap, btn);
   }
 
   function injectButtonsIntoVisibleTweets() {
@@ -1030,16 +1175,18 @@
         continue;
       }
 
+      const statusId = getTweetStatusId(article);
+      const isAlreadySaved = Boolean(statusId && savedTweetsCache[statusId]);
+
       const btnWrap = document.createElement('div');
       btnWrap.className = BTN_WRAP_CLASS;
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'karasnap-trigger-btn';
-      btn.dataset.state = 'idle';
-      btn.title = 'KaraSnap: 截图存到 Karakeep';
+      btn.dataset.statusId = statusId;
       btn.setAttribute('aria-label', 'KaraSnap 截图保存到 Karakeep');
-      btn.innerHTML = ICON_CAMERA_SNAP;
+      applyButtonVisualState(btn, isAlreadySaved ? 'saved' : 'idle');
 
       btn.addEventListener('click', (event) => {
         event.preventDefault();
@@ -1062,6 +1209,7 @@
   }
 
   injectBaseStyles();
+  initSavedTweetsCache();
   scheduleScan();
 
   const observer = new MutationObserver(() => {

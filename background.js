@@ -18,6 +18,45 @@ async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...stored };
 }
 
+async function getSavedTweets() {
+  const { savedTweets = {} } = await chrome.storage.local.get('savedTweets');
+  return savedTweets && typeof savedTweets === 'object' ? savedTweets : {};
+}
+
+async function upsertSavedTweet(statusId, record) {
+  if (!statusId) return;
+  const savedTweets = await getSavedTweets();
+  savedTweets[statusId] = record;
+  await chrome.storage.local.set({ savedTweets });
+}
+
+async function removeSavedTweet(statusId) {
+  if (!statusId) return;
+  const savedTweets = await getSavedTweets();
+  if (Object.prototype.hasOwnProperty.call(savedTweets, statusId)) {
+    delete savedTweets[statusId];
+    await chrome.storage.local.set({ savedTweets });
+  }
+}
+
+async function updateSavedTweetList(statusId, listId, add) {
+  if (!statusId || !listId) return;
+  const savedTweets = await getSavedTweets();
+  const entry = savedTweets[statusId];
+  if (!entry) return;
+  const set = new Set(Array.isArray(entry.assignedListIds) ? entry.assignedListIds : []);
+  if (add) {
+    set.add(listId);
+  } else {
+    set.delete(listId);
+  }
+  savedTweets[statusId] = {
+    ...entry,
+    assignedListIds: [...set]
+  };
+  await chrome.storage.local.set({ savedTweets });
+}
+
 async function parseErrorMessage(response) {
   const statusInfo = `HTTP ${response.status}`;
   try {
@@ -232,10 +271,21 @@ async function uploadImageAndCreateBookmark(payload) {
     }
   }
 
+  const bookmarkUrl = `${baseUrl}/dashboard/preview/${bookmarkId}`;
+  if (payload.statusId) {
+    await upsertSavedTweet(payload.statusId, {
+      bookmarkId,
+      bookmarkUrl,
+      assignedListIds,
+      savedAt: Date.now()
+    });
+  }
+
   return {
+    statusId: payload.statusId || '',
     bookmarkId,
     assetId,
-    bookmarkUrl: `${baseUrl}/dashboard/preview/${bookmarkId}`,
+    bookmarkUrl,
     assignedListIds,
     lists,
     settings: {
@@ -282,26 +332,67 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case 'OPEN_SAVED_TWEET': {
+          const { statusId } = message.payload || {};
+          const savedTweets = await getSavedTweets();
+          const record = statusId ? savedTweets[statusId] : null;
+          if (!record?.bookmarkId) {
+            sendResponse({ ok: false, error: '未找到该推文的本地保存记录' });
+            break;
+          }
+          let lists = [];
+          try {
+            lists = await fetchLists();
+          } catch (listErr) {
+            console.warn('[KaraSnap] Failed to fetch lists for saved tweet:', listErr);
+          }
+          sendResponse({
+            ok: true,
+            result: {
+              statusId,
+              bookmarkId: record.bookmarkId,
+              bookmarkUrl: record.bookmarkUrl,
+              assignedListIds: Array.isArray(record.assignedListIds) ? record.assignedListIds : [],
+              lists,
+              fromExisting: true
+            }
+          });
+          break;
+        }
+
         case 'TOGGLE_BOOKMARK_LIST': {
           const settings = await getSettings();
-          const { bookmarkId, listId, add } = message.payload;
+          const { bookmarkId, listId, add, statusId } = message.payload;
           await karakeepFetch(
             settings,
             `/api/v1/lists/${encodeURIComponent(listId)}/bookmarks/${encodeURIComponent(bookmarkId)}`,
             { method: add ? 'PUT' : 'DELETE' }
           );
+          if (statusId) {
+            await updateSavedTweetList(statusId, listId, add);
+          }
           sendResponse({ ok: true });
           break;
         }
 
         case 'DELETE_BOOKMARK': {
           const settings = await getSettings();
-          const { bookmarkId } = message.payload;
-          await karakeepFetch(
-            settings,
-            `/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`,
-            { method: 'DELETE' }
-          );
+          const { bookmarkId, statusId } = message.payload;
+          try {
+            await karakeepFetch(
+              settings,
+              `/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`,
+              { method: 'DELETE' }
+            );
+          } catch (delErr) {
+            // If already deleted on Karakeep server (404), still clear local saved state
+            if (!String(delErr?.message || '').includes('HTTP 404')) {
+              throw delErr;
+            }
+          }
+          if (statusId) {
+            await removeSavedTweet(statusId);
+          }
           sendResponse({ ok: true });
           break;
         }

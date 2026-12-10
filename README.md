@@ -11,6 +11,7 @@
 - **Tall Tweet Auto-Stitching**: Automatically hides overlapping sticky headers, scrolls in slices (respecting Chrome's capture rate limit), and stitches long tweets into a single seamless PNG.
 - **Searchable Text & Links Preserved**: While the waterfall card shows your crisp screenshot, KaraSnap simultaneously extracts the author, permalink, full tweet text (with emojis), quoted tweet text, and expanded external links into the Karakeep bookmark `title` and `note`.
 - **One-Click Save + Instant List Classification**: Saves immediately without blocking your scrolling, then pops up a non-intrusive Shadow DOM card synced with your Karakeep manual Lists (with emoji icons, parent list names, and instant search).
+- **Persistent Saved Indicator**: Saved tweets turn the camera button into a solid X-blue icon (matching X's native bookmark highlight) across page reloads and tabs. Clicking a blue icon reopens the classification card to adjust lists, jump to Karakeep, undo, or re-snap without creating duplicates.
 - **Tailscale / Self-Hosted Friendly**: All API uploads run from the Manifest V3 background service worker, bypassing CORS and HTTPS→HTTP mixed-content restrictions for Tailscale IPs (`http://100.x.x.x:3000`) and MagicDNS URLs.
 - **Zero Build Step**: Pure vanilla Manifest V3 extension — load unpacked directly in Chrome.
 
