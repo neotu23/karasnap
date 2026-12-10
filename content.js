@@ -678,6 +678,11 @@
           max-height: 230px;
           overflow-y: auto;
           padding: 4px 6px 8px;
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
+        .list-body::-webkit-scrollbar {
+          display: none;
         }
         .list-item {
           display: flex;
